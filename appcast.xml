@@ -1,0 +1,15 @@
+<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>sparkupdatedemo</title>
+        <item>
+            <title>0.9</title>
+            <pubDate>Wed, 12 Nov 2025 11:11:55 +0700</pubDate>
+            <sparkle:version>0.9</sparkle:version>
+            <sparkle:shortVersionString>0.9</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <enclosure url="sparkupdatedemo-0.9.dmg
+" length="979783" type="application/octet-stream" sparkle:edSignature="cBbAOwybXtFPtaXJfoCaYWkpEoT8sJ9Z9CYY4DqLZtK0bVQnmCKDnexewLcVfS0+F+zcTZhmT0m/4FqhUA/6Bw=="/>
+        </item>
+    </channel>
+</rss>
