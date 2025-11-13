@@ -44,15 +44,30 @@ if ! command -v vercel &> /dev/null; then
   npm install -g vercel
 fi
 
+# Authenticate với Vercel nếu có token
+if [ -n "$VERCEL_TOKEN" ]; then
+  echo "🔐 Authenticating with Vercel using token..."
+  echo "$VERCEL_TOKEN" | vercel login --token-stdin
+else
+  echo "⚠️  Warning: VERCEL_TOKEN not set. Vercel CLI may prompt for login."
+fi
+
 # Deploy lên Vercel
 echo "🚀 Deploying to Vercel..."
+echo "📦 Project name: $VERCEL_PROJECT_NAME"
+echo "ℹ️  Note: If project doesn't exist, Vercel will create it automatically"
 cd "$TEMP_PUBLIC_DIR"
 
 # Sử dụng Vercel CLI để deploy
-# --yes: auto-confirm
+# --yes: auto-confirm (tự động tạo project nếu chưa tồn tại)
 # --prod: deploy to production
-# --name: project name
-vercel deploy --yes --prod --name "$VERCEL_PROJECT_NAME" 2>&1 | tee /tmp/vercel_deploy.log
+# --name: project name (sẽ tự động tạo nếu chưa có)
+# --token: sử dụng token nếu có
+if [ -n "$VERCEL_TOKEN" ]; then
+  vercel deploy --yes --prod --name "$VERCEL_PROJECT_NAME" --token "$VERCEL_TOKEN" 2>&1 | tee /tmp/vercel_deploy.log
+else
+  vercel deploy --yes --prod --name "$VERCEL_PROJECT_NAME" 2>&1 | tee /tmp/vercel_deploy.log
+fi
 
 # Extract deployment URL từ output
 DEPLOYMENT_URL=$(grep -oP 'https://[^\s]+\.vercel\.app' /tmp/vercel_deploy.log | head -1)

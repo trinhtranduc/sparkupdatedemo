@@ -1,0 +1,119 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  release:
+    types: [published]
+
+env:
+  FASTLANE_DONT_STORE_PASSWORD: "1"
+  FL_NOTARIZE_USE_NOTARYTOOL: "true"
+
+jobs:
+  build-and-release:
+    name: Build, Notarize, and Release
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Import Developer ID Certificate
+        env:
+          CERTIFICATE_P12_DATA: ${{ secrets.CERTIFICATE_P12_DATA }}
+          CERTIFICATE_PASSWORD: ${{ secrets.CERTIFICATE_PASSWORD }}
+        run: bash scripts/import_certificate.sh
+
+      - name: Import Sparkle EdDSA Private Key
+        env:
+          SPARKLE_EDDSA_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
+        run: bash scripts/import_sparkle_key.sh
+
+      - name: Extract version from tag
+        id: version
+        run: |
+          TAG_NAME="${{ github.event.release.tag_name || github.ref_name }}"
+          VERSION=${TAG_NAME#v}
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "tag_name=$TAG_NAME" >> $GITHUB_OUTPUT
+          echo "Detected version: $VERSION"
+
+      - name: Update MARKETING_VERSION
+        run: |
+          sed -i '' "s/MARKETING_VERSION = [^;]*;/MARKETING_VERSION = ${{ steps.version.outputs.version }};/g" \
+            sparkupdatedemo/sparkupdatedemo.xcodeproj/project.pbxproj
+
+      - name: Build and Notarize
+        env:
+          FASTLANE_USER: ${{ secrets.APPLE_ID }}
+          FASTLANE_APPLE_APPLICATION_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          SIGNING_IDENTIFIER: ${{ secrets.SIGNING_IDENTIFIER }}
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+        run: |
+          bash scripts/setup_keychain.sh
+          ruby scripts/build_and_notarize.rb
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ steps.version.outputs.version }}
+          path: |
+            build/${{ steps.version.outputs.version }}/updates/sparkupdatedemo-${{ steps.version.outputs.version }}.dmg
+            build/${{ steps.version.outputs.version }}/updates/appcast.xml
+          retention-days: 30
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/${{ steps.version.outputs.version }}/updates/sparkupdatedemo-${{ steps.version.outputs.version }}.dmg
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          name: Version ${{ steps.version.outputs.version }}
+
+      - name: Update and deploy appcast
+        run: |
+          bash scripts/update_appcast_url.sh \
+            "${{ steps.version.outputs.version }}" \
+            "${{ steps.version.outputs.tag_name }}" \
+            "${{ github.repository }}"
+          
+          bash scripts/deploy_appcast.sh \
+            "${{ steps.version.outputs.version }}" \
+            "${{ github.repository_owner }}" \
+            "${{ github.event.repository.name }}"
+
+      - name: Deploy to Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_PROJECT_NAME: ${{ secrets.VERCEL_PROJECT_NAME }}
+        run: |
+          export VERCEL_PROJECT_NAME="${VERCEL_PROJECT_NAME:-sparkupdatedemo-updates}"
+          bash scripts/deploy_to_vercel.sh "${{ steps.version.outputs.version }}"
+
+      - name: Cleanup
+        if: always()
+        run: |
+          KEYCHAIN_PATH="${KEYCHAIN_PATH:-$RUNNER_TEMP/build.keychain}"
+          if [ -f "$KEYCHAIN_PATH" ]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
+
+      - name: Summary
+        run: |
+          echo "## 🎉 Release Complete!" >> $GITHUB_STEP_SUMMARY
+          echo "**Version:** ${{ steps.version.outputs.version }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### 📦 Artifacts" >> $GITHUB_STEP_SUMMARY
+          echo "- [DMG](https://github.com/${{ github.repository }}/releases/download/${{ steps.version.outputs.tag_name }}/sparkupdatedemo-${{ steps.version.outputs.version }}.dmg)" >> $GITHUB_STEP_SUMMARY
+          echo "- [Appcast (GitHub Pages)](https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/appcast.xml)" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### 🚀 Vercel Deployment" >> $GITHUB_STEP_SUMMARY
+          echo "Deployment to Vercel completed. Check the step output above for deployment URL." >> $GITHUB_STEP_SUMMARY
