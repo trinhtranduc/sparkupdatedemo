@@ -4,11 +4,11 @@
         <title>sparkupdatedemo</title>
         <item>
             <title>0.01</title>
-            <pubDate>Thu, 13 Nov 2025 08:12:55 +0000</pubDate>
+            <pubDate>Thu, 13 Nov 2025 08:17:56 +0000</pubDate>
             <sparkle:version>0.12</sparkle:version>
             <sparkle:shortVersionString>0.01</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://trinhtranduc.github.io/sparkupdatedemo/sparkupdatedemo-0.01.dmg" length="997545" type="application/octet-stream" sparkle:edSignature="+qXap1du6qvUqb0ewG5zxaDvlmaek7WoA3ECy9Oip0jrFNpt44qK1ZdC8i5fmLhuQgJriv5Dit+yEQ7e82imBQ=="/>
+            <enclosure url="https://trinhtranduc.github.io/sparkupdatedemo/sparkupdatedemo-0.01.dmg" length="997434" type="application/octet-stream" sparkle:edSignature="f/6399YX09FAPraMphH6LoBqnENFCymQYlJcWfhD2UXFVDIIOh1xsKYsjhMIjMP8uXMTTMT94N8Z1wPEskg+Bg=="/>
         </item>
     </channel>
 </rss>
