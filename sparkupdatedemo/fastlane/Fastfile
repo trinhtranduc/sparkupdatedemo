@@ -1,0 +1,203 @@
+# This file contains the fastlane.tools configuration
+# You can find the documentation at https://docs.fastlane.tools
+#
+# For a list of all available actions, check out
+#
+#     https://docs.fastlane.tools/actions
+#
+# For a list of all available plugins, check out
+#
+#     https://docs.fastlane.tools/plugins/available-plugins
+#
+
+require "shellwords"
+require "fileutils"
+require "securerandom"
+
+# Uncomment the line if you want fastlane to automatically update itself
+# update_fastlane
+
+default_platform(:mac)
+
+PROJECT_ROOT = File.expand_path("..", __dir__)
+DEFAULT_BUILD_DIR = File.expand_path("build", PROJECT_ROOT)
+
+def ensure_cli_available!(cli_name)
+  return if system("command -v #{cli_name} >/dev/null 2>&1")
+
+  UI.user_error!("`#{cli_name}` is not available in PATH. Install it first. For create-dmg: brew install create-dmg")
+end
+
+def fetch_env!(key, fallback = nil)
+  value = ENV[key] if ENV[key] && !ENV[key].empty?
+  value ||= fallback if fallback
+  return value if value && !value.empty?
+
+  UI.user_error!("Environment variable #{key} is required. Set it in your shell, .env, or Fastfile.")
+end
+
+def detach_stale_create_dmg_mounts
+  Dir.glob("/Volumes/dmg.*").each do |mount_point|
+    next unless File.directory?(mount_point)
+
+    UI.message("🔧 Thử tháo volume tạm #{mount_point} còn sót lại...")
+    system("/usr/bin/hdiutil", "detach", mount_point, "-force")
+  end
+end
+
+platform :mac do
+  desc "Update fastlane CLI and package the app into a notarized DMG"
+  lane :update_and_create_dmg do
+    UI.message("Updating fastlane để đảm bảo dùng phiên bản mới nhất...")
+    update_fastlane(no_update: false)
+
+    ensure_cli_available!("create-dmg")
+
+    project_path = ENV.fetch("XCODE_PROJECT_PATH", File.join(PROJECT_ROOT, "sparkupdatedemo.xcodeproj"))
+    scheme = ENV.fetch("MAC_SCHEME", "sparkupdatedemo")
+    configuration = ENV.fetch("MAC_CONFIGURATION", "Release")
+    team_id = ENV["TEAM_ID"]
+    app_identifier = ENV["APP_IDENTIFIER"]
+    signing_identifier = ENV["SIGNING_IDENTIFIER"]
+
+    build_dir = ENV.fetch("BUILD_PATH", DEFAULT_BUILD_DIR)
+    archive_path = ENV.fetch("XCARCHIVE_PATH", File.join(build_dir, "#{scheme}.xcarchive"))
+
+    UI.message("🛠 Building #{scheme} (#{configuration}) using xcodebuild archive")
+    FileUtils.rm_rf(archive_path)
+    FileUtils.mkdir_p(File.dirname(archive_path))
+
+    xcodebuild_args = [
+      "xcodebuild", "archive",
+      "-project", project_path,
+      "-scheme", scheme,
+      "-configuration", configuration,
+      "-archivePath", archive_path,
+      "SKIP_INSTALL=NO",
+      "BUILD_LIBRARY_FOR_DISTRIBUTION=YES"
+    ]
+    xcodebuild_args << "DEVELOPMENT_TEAM=#{team_id}" if team_id && !team_id.empty?
+
+    xcode_sign_identity = ENV["XCODE_CODE_SIGN_IDENTITY"]
+    if xcode_sign_identity && !xcode_sign_identity.empty?
+      UI.message("⚠️ Override CODE_SIGN_IDENTITY=#{xcode_sign_identity} cho xcodebuild")
+      xcodebuild_args << "CODE_SIGN_IDENTITY=#{xcode_sign_identity}"
+    end
+
+    if ENV["XCODE_MANUAL_SIGNING"]&.casecmp("true")&.zero?
+      UI.message("⚙️ Sử dụng manual signing cho xcodebuild")
+      xcodebuild_args << "CODE_SIGN_STYLE=Manual"
+      provisioning_specifier = ENV["XCODE_PROVISIONING_PROFILE_SPECIFIER"]
+      xcodebuild_args << "PROVISIONING_PROFILE_SPECIFIER=#{provisioning_specifier}" if provisioning_specifier && !provisioning_specifier.empty?
+      provisioning_profile = ENV["XCODE_PROVISIONING_PROFILE"]
+      xcodebuild_args << "PROVISIONING_PROFILE=#{provisioning_profile}" if provisioning_profile && !provisioning_profile.empty?
+    end
+
+    xcodebuild_args << "PRODUCT_BUNDLE_IDENTIFIER=#{app_identifier}" if app_identifier && !app_identifier.empty?
+
+    sh("set -euo pipefail && #{xcodebuild_args.shelljoin}")
+
+    app_bundle_name = ENV.fetch("APP_BUNDLE_NAME", scheme)
+    built_app_source = File.join(archive_path, "Products/Applications", "#{app_bundle_name}.app")
+    UI.user_error!("Không tìm thấy file ứng dụng sau khi build tại #{built_app_source}. Kiểm tra lại scheme hoặc APP_BUNDLE_NAME.") unless File.exist?(built_app_source)
+
+    stage_dir = ENV.fetch("DMG_STAGE_DIR", File.join(build_dir, "dmg_stage"))
+    FileUtils.rm_rf(stage_dir)
+    FileUtils.mkdir_p(stage_dir)
+    FileUtils.cp_r(built_app_source, stage_dir)
+
+    app_bundle_name = ENV.fetch("APP_BUNDLE_NAME", scheme)
+    stage_app_default_path = File.join(stage_dir, "#{app_bundle_name}.app")
+    UI.user_error!("Không tìm thấy file ứng dụng sau khi build tại #{stage_app_default_path}.") unless File.exist?(stage_app_default_path)
+
+    app_name = ENV.fetch("APP_NAME", app_bundle_name)
+    staged_app_path = File.join(stage_dir, "#{app_name}.app")
+    unless staged_app_path == stage_app_default_path
+      FileUtils.rm_rf(staged_app_path) if File.exist?(staged_app_path)
+      FileUtils.mv(stage_app_default_path, staged_app_path)
+    end
+    volume_name = ENV.fetch("DMG_VOLUME_NAME", "#{app_name} Installer")
+    window_pos = (ENV["DMG_WINDOW_POS"] || "200,120").split(",").map(&:strip)
+    window_size = (ENV["DMG_WINDOW_SIZE"] || "800,400").split(",").map(&:strip)
+    icon_size = ENV.fetch("DMG_ICON_SIZE", "100")
+    app_icon_pos = (ENV["DMG_APP_ICON_POS"] || "200,190").split(",").map(&:strip)
+    app_drop_pos = (ENV["DMG_APP_DROP_POS"] || "600,185").split(",").map(&:strip)
+
+    source_dir = ENV.fetch("DMG_SOURCE_DIR", stage_dir)
+    app_bundle_path = ENV.fetch("APP_PATH", File.join(source_dir, "#{app_name}.app"))
+    dmg_output_path = ENV.fetch("DMG_OUTPUT_PATH", File.expand_path("~/Desktop/#{app_name}.dmg"))
+    codesign_identity = ENV["DMG_CODESIGN_IDENTITY"]
+    codesign_identity = signing_identifier if (codesign_identity.nil? || codesign_identity.empty?) && signing_identifier && !signing_identifier.empty?
+    UI.user_error!("Cần cấu hình DMG_CODESIGN_IDENTITY hoặc SIGNING_IDENTIFIER để ký DMG.") unless codesign_identity && !codesign_identity.empty?
+    notary_profile = fetch_env!("DMG_NOTARIZE_PROFILE", ENV["NOTARIZE_PROFILE"])
+
+    UI.user_error!("Thư mục nguồn DMG #{source_dir} không tồn tại.") unless Dir.exist?(source_dir)
+    UI.user_error!("Ứng dụng cần đóng gói không tồn tại tại #{app_bundle_path}.") unless File.exist?(app_bundle_path)
+
+    window_pos_x, window_pos_y = window_pos
+    window_size_w, window_size_h = window_size
+    icon_pos_x, icon_pos_y = app_icon_pos
+    drop_pos_x, drop_pos_y = app_drop_pos
+
+    create_dmg_args = [
+      "create-dmg",
+      "--volname", volume_name,
+      "--window-pos", window_pos_x, window_pos_y,
+      "--window-size", window_size_w, window_size_h,
+      "--icon-size", icon_size,
+      "--icon", File.basename(app_bundle_path), icon_pos_x, icon_pos_y,
+      "--hide-extension", File.basename(app_bundle_path),
+      "--app-drop-link", drop_pos_x, drop_pos_y
+    ]
+
+    dmg_format = ENV["DMG_FORMAT"]
+    create_dmg_args += ["--format", dmg_format] if dmg_format && !dmg_format.empty?
+
+    dmg_disk_size = ENV["DMG_DISK_SIZE_MB"]
+    create_dmg_args += ["--disk-image-size", dmg_disk_size] if dmg_disk_size && !dmg_disk_size.empty?
+
+    create_dmg_args += ["--codesign", codesign_identity] if codesign_identity && !codesign_identity.empty?
+    create_dmg_args += ["--notarize", notary_profile] if notary_profile && !notary_profile.empty?
+
+    create_dmg_args << dmg_output_path
+    create_dmg_args << source_dir
+
+    FileUtils.rm_f(dmg_output_path)
+    detach_stale_create_dmg_mounts
+
+    attempts = 0
+    begin
+      attempts += 1
+      UI.message("Running create-dmg attempt #{attempts} with #{create_dmg_args.shelljoin}")
+      sh(create_dmg_args.shelljoin)
+    rescue StandardError => e
+      raise e if attempts >= 2
+
+      UI.error("create-dmg thất bại với lỗi: #{e.message}")
+      UI.message("Chờ 5 giây rồi thử tháo các volume tạm trước khi chạy lại...")
+      sleep 5
+      detach_stale_create_dmg_mounts
+      retry
+    end
+
+    updates_dir = ENV.fetch("SPARKLE_UPDATES_DIR", File.join(build_dir, "sparkle_updates"))
+    FileUtils.mkdir_p(updates_dir)
+    staged_dmg_path = File.join(updates_dir, File.basename(dmg_output_path))
+    FileUtils.cp(dmg_output_path, staged_dmg_path)
+
+    sparkle_bin_dir = ENV.fetch("SPARKLE_BIN_DIR", File.join(PROJECT_ROOT, "artifacts", "Sparkle", "bin"))
+    generate_appcast_bin = ENV.fetch("SPARKLE_GENERATE_APPCAST_PATH", File.join(sparkle_bin_dir, "generate_appcast"))
+    UI.user_error!("Không tìm thấy công cụ Sparkle generate_appcast tại #{generate_appcast_bin}. Kiểm tra lại đường dẫn hoặc đặt biến SPARKLE_GENERATE_APPCAST_PATH.") unless File.exist?(generate_appcast_bin)
+
+    generate_appcast_args = [
+      generate_appcast_bin
+    ]
+    sparkle_private_key = ENV["SPARKLE_EDDSA_PRIVATE_KEY_PATH"]
+    generate_appcast_args += ["--private-key-path", sparkle_private_key] if sparkle_private_key && !sparkle_private_key.empty?
+    generate_appcast_args << updates_dir
+
+    UI.message("🔏 Tạo appcast và ký EdDSA với #{generate_appcast_args.shelljoin}")
+    sh(generate_appcast_args.shelljoin)
+
+  end
+end
