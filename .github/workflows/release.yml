@@ -75,13 +75,6 @@ jobs:
             build/${{ steps.version.outputs.version }}/updates/appcast.xml
           retention-days: 30
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: build/${{ steps.version.outputs.version }}/updates/sparkupdatedemo-${{ steps.version.outputs.version }}.dmg
-          tag_name: ${{ steps.version.outputs.tag_name }}
-          name: Version ${{ steps.version.outputs.version }}
-
       - name: Update and deploy appcast
         run: |
           bash scripts/update_appcast_url.sh \
